@@ -323,12 +323,17 @@
     document.getElementById("btn-submit").addEventListener("click", function () {
       const btn = document.getElementById("btn-submit");
       const msg = document.getElementById("submit-msg");
+            const answers = {};
+      const labels = {};
+      QUESTIONS.forEach(function (q) {
+        labels[q.id] = q.label;
+        answers[q.id] = visible[q.id] ? readValue(q) : "";   // 表示していない質問は、空欄で送る（前の回答を消すため）
+      });
       const data = {
         lineName: displayName,
         userId: userId,
-        answers: QUESTIONS.filter(function (q) { return visible[q.id]; }).map(function (q) {
-          return { id: q.id, label: q.label, value: readValue(q) };
-        })
+        answers: answers,
+        labels: labels
       };
       btn.disabled = true;          // 二重送信を防ぐ
       msg.textContent = "送信中です。少しお待ちください...";
