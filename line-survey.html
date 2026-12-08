@@ -11,10 +11,10 @@
     .lead { background: #f0f7ff; padding: 10px 12px; border-radius: 8px; font-size: 16px; }
     .q { margin: 20px 0; }
     .q-title { font-weight: bold; margin-bottom: 8px; }
+    .note { font-size: 15px; color: #555; margin: 6px 0; }
     label { display: block; padding: 12px; margin: 6px 0; border: 1px solid #ccc; border-radius: 8px; }
     input[type=radio], input[type=checkbox] { margin-right: 8px; transform: scale(1.3); }
     input[type=text], input[type=tel], textarea { width: 100%; box-sizing: border-box; padding: 12px; font-size: 18px; border: 1px solid #ccc; border-radius: 8px; font-family: inherit; }
-    input.other { margin-top: 6px; }
     textarea { min-height: 110px; }
     button { width: 100%; padding: 14px; font-size: 18px; border: none; border-radius: 8px; margin-top: 12px; }
     button:disabled { opacity: 0.5; }
@@ -31,8 +31,13 @@
 
   <div id="screen-loading"><p>読み込み中...</p></div>
 
+  <div id="screen-closed" class="hidden">
+    <h2 id="closed-title"></h2>
+    <p>現在、受付を停止しています。</p>
+  </div>
+
   <div id="screen-form" class="hidden">
-    <h2 id="title"></h2>
+    <h2 id="form-title"></h2>
     <p id="greeting"></p>
     <p class="lead" id="lead"></p>
     <div id="questions"></div>
@@ -44,197 +49,327 @@
 
   <div id="screen-confirm" class="hidden">
     <h2>この内容で送信しますか？</h2>
-    <div class="box" id="confirm-list"></div>
+    <div class="box">
+      <p>LINEの表示名：<span id="c-line"></span></p>
+      <div id="confirm-list"></div>
+    </div>
     <div id="submit-msg" class="error"></div>
     <button id="btn-submit" class="primary">送信する</button>
     <button id="btn-back" class="secondary">戻って直す</button>
   </div>
 
   <div id="screen-done" class="hidden">
-    <h2>送信しました</h2>
-    <p id="done-text"></p>
+    <h2>送信が完了しました</h2>
+    <p id="done-message"></p>
     <p>内容を直したいときは、もう一度同じリンクから送信してください（前の内容が上書きされます）。</p>
   </div>
 
-  <div id="screen-closed" class="hidden">
-    <h2>現在、受付を停止しています</h2>
-  </div>
-
   <script>
-    // ============================================================
-    // ① 基本の設定
-    // ============================================================
+    // =====================================================================
+    // 【設定】最初に1回だけ入れる
+    // =====================================================================
     const LIFF_ID = "2009952953-Dec51hwe";
-    const GAS_URL = "https://script.google.com/macros/s/AKfycbxMnTo-weU6LuH4T_2sbNWVE15yPKHboZrmQLpkhxmfJ6WadcqGlzpq21R_UnFQJVBI/exec";
+    const GAS_URL = "ここにウェブアプリのURLを入れる";
 
+    // =====================================================================
+    // 【アンケートの内容】ここを書き換えるだけで、質問を変えられます
+    // =====================================================================
     const SETTINGS = {
+      accepting: true,   // false にすると、「受付を停止しています」の画面になる
       title: "LINE公式アンケート",
       lead: "LINE公式をより使いやすくするために、現状を伺います。回答には、LINEの表示名を自動で記録します。結果は集計して、町内会の運営の参考にします。LINEの表示名は、重複回答の整理のために記録するもので、どなたがどう答えたかを、ほかの方にお見せすることはありません。",
-      done: "ご回答ありがとうございました。このまま画面を閉じてください。",
-      open: true   // false にすると「受付を停止しています」の画面になる
+      doneMessage: "ご回答ありがとうございました。このまま画面を閉じてください。"
     };
 
-    // ============================================================
-    // ② 質問の一覧（質問を変えるときは、ここだけを直します）
-    //   id       ：半角の英数字。回答を集め始めたら、変えない
-    //   label    ：確認画面と、スプレッドシートの見出しに使う短い名前
-    //   text     ：画面に出す質問文
+    // 質問の一覧（上から順に、画面に並びます）
+    //   id       ：半角の英数字。質問ごとに別の名前にする。回答を集め始めたら、変えない
+    //   label    ：質問の文
     //   type     ：radio（1つ選ぶ）／checkbox（複数選ぶ）／text（短い記入）／textarea（長文）／tel（電話番号）
+    //   options  ：選択肢（radioとcheckboxのとき）。先頭に ! を付けると、ほかと同時に選べない。"その他" と書くと、内容を書く欄が出る
     //   required ：true なら必須
-    //   options  ：選択肢（radio と checkbox だけ）。先頭に「!」を付けると、ほかと同時に選べない。
-    //              「その他」と書くと、内容を書く欄が出る
-    //   showIf   ：{ id: "q5", value: "はい" } と書くと、q5で「はい」を選んだ人にだけ出す
-    // ============================================================
+    //   showIf   ：{ id: "q5", value: "はい" } と書くと、q5で「はい」を選んだ人にだけ表示する
+    // 質問を足すときは、{ から }, までの1かたまりを、コピーして貼り、idと中身を直します。
+    // 質問を消すときは、そのかたまりを消します。かたまりの終わりの , を、忘れないようにします。
     const QUESTIONS = [
-      { id: "q1", label: "満足度", text: "今の連合町内会のLINE公式に、満足していますか", type: "radio", required: true,
-        options: ["満足", "やや満足", "どちらでもない", "やや不満", "不満"] },
-
-      { id: "q2", label: "使う機能", text: "よく見る情報や、使う機能を、教えてください", type: "checkbox", required: true,
-        options: ["回覧板・お知らせ", "緊急連絡", "イベントの案内", "ホームページ", "集会所の予約", "バスの時刻表", "その他", "!ほとんど見ていない"] },
-
-      { id: "q3", label: "配信回数", text: "配信の回数は、どう感じますか", type: "radio", required: false,
-        options: ["多い", "ちょうどよい", "少ない"] },
-
-      { id: "q4", label: "あると良い機能", text: "今後、あると良い情報や機能があれば、教えてください", type: "textarea", required: false },
-
-      { id: "q5", label: "パークタウン経験", text: "以前のパークタウンサービスのLINE公式を、使ったことがありますか", type: "radio", required: true,
-        options: ["はい", "いいえ"] },
-
-      { id: "q6", label: "どちらが良いか", text: "パークタウンサービスと連合町内会のLINE公式は、どちらがよいですか", type: "radio", required: false,
+      {
+        id: "q1",
+        label: "今の連合町内会のLINE公式に、満足していますか",
+        type: "radio",
+        options: ["満足", "やや満足", "どちらでもない", "やや不満", "不満"],
+        required: true
+      },
+      {
+        id: "q2",
+        label: "よく見る情報や、使う機能を、教えてください（あてはまるものすべて）",
+        type: "checkbox",
+        options: ["回覧板・お知らせ", "緊急連絡", "イベントの案内", "ホームページ", "集会所の予約", "バスの時刻表", "その他", "!ほとんど見ていない"],
+        required: true
+      },
+      {
+        id: "q3",
+        label: "配信の回数は、どう感じますか",
+        type: "radio",
+        options: ["多い", "ちょうどよい", "少ない"],
+        required: false
+      },
+      {
+        id: "q4",
+        label: "今後、あると良い情報や機能があれば、教えてください",
+        type: "textarea",
+        required: false
+      },
+      {
+        id: "q5",
+        label: "以前のパークタウンサービスのLINE公式を、使ったことがありますか",
+        type: "radio",
+        options: ["はい", "いいえ"],
+        required: true
+      },
+      {
+        id: "q6",
+        label: "パークタウンサービスと連合町内会のLINE公式は、どちらがよいですか",
+        type: "radio",
         options: ["パークタウンサービスの方がよい", "連合町内会の方がよい", "どちらでもよい・わからない"],
-        showIf: { id: "q5", value: "はい" } },
-
-      { id: "q7", label: "ご意見", text: "ご意見・ご要望があれば、ご自由にお書きください", type: "textarea", required: false }
+        required: false,
+        showIf: { id: "q5", value: "はい" }
+      },
+      {
+        id: "q7",
+        label: "ご意見・ご要望があれば、ご自由にお書きください",
+        type: "textarea",
+        required: false
+      }
     ];
 
-    // ============================================================
-    // ③ ここから下は、触らないでください（画面の組み立てと、送信の処理）
-    // ============================================================
+    // =====================================================================
+    // 【ここから下は、触らない】画面を組み立てて、送信する部分
+    // =====================================================================
     let userId = "";
     let displayName = "";
+    const visible = {};
 
     function show(id) {
-      ["screen-loading", "screen-form", "screen-confirm", "screen-done", "screen-closed"].forEach(function (s) {
+      ["screen-loading", "screen-closed", "screen-form", "screen-confirm", "screen-done"].forEach(function (s) {
         document.getElementById(s).classList.toggle("hidden", s !== id);
       });
     }
 
-    function makeEl(tag, className, text) {
+    function el(tag, className, text) {
       const e = document.createElement(tag);
       if (className) e.className = className;
       if (text != null) e.textContent = text;
       return e;
     }
 
-    function wrapOf(q) { return document.getElementById("wrap-" + q.id); }
-
-    function selectedValues(q) {
-      return Array.from(document.querySelectorAll('input[name="' + q.id + '"]:checked'))
-        .map(function (x) { return x.value; });
-    }
-
-    // 画面に出ている質問の、回答の文字列（未回答や、隠れている質問は空）
-    function getAnswer(q) {
-      if (wrapOf(q).classList.contains("hidden")) return "";
-      if (q.type === "radio" || q.type === "checkbox") {
-        const other = document.getElementById("other-" + q.id).value.trim();
-        return selectedValues(q).map(function (v) {
-          return (v === "その他" && other) ? "その他：" + other : v;
-        }).join("、");
-      }
-      return document.getElementById("in-" + q.id).value.trim();
-    }
-
-    function clearQuestion(q) {
-      wrapOf(q).querySelectorAll("input, textarea").forEach(function (x) {
-        if (x.type === "checkbox" || x.type === "radio") x.checked = false;
-        else x.value = "";
-      });
-      const other = document.getElementById("other-" + q.id);
-      if (other) other.classList.add("hidden");
-    }
-
-    // 「showIf」の条件に合わせて、質問を出し入れする
-    function updateVisibility() {
-      QUESTIONS.forEach(function (q) {
-        if (!q.showIf) return;
-        const dep = QUESTIONS.filter(function (d) { return d.id === q.showIf.id; })[0];
-        const depVisible = dep && !wrapOf(dep).classList.contains("hidden");
-        const on = !!depVisible && selectedValues(dep).indexOf(q.showIf.value) >= 0;
-        wrapOf(q).classList.toggle("hidden", !on);
-        if (!on) clearQuestion(q);
-      });
-    }
-
-    function onChoiceChange(q, input) {
-      // 「!」の選択肢は、ほかと同時に選べない
-      if (q.type === "checkbox" && input.checked) {
-        document.querySelectorAll('input[name="' + q.id + '"]').forEach(function (o) {
-          if (o !== input && (input.dataset.exclusive || o.dataset.exclusive)) o.checked = false;
-        });
-      }
-      // 「その他」の記入欄
-      const other = document.getElementById("other-" + q.id);
-      const showOther = selectedValues(q).indexOf("その他") >= 0;
-      other.classList.toggle("hidden", !showOther);
-      if (!showOther) other.value = "";
-      updateVisibility();
+    function shorten(s) {
+      return s.length > 16 ? s.slice(0, 16) + "…" : s;
     }
 
     // 質問の一覧から、画面を組み立てる
     function buildForm() {
       const box = document.getElementById("questions");
       QUESTIONS.forEach(function (q) {
-        const wrap = makeEl("div", "q");
+        const wrap = el("div", "q");
         wrap.id = "wrap-" + q.id;
-        wrap.appendChild(makeEl("div", "q-title", q.text + (q.required ? "（必須）" : "")));
+        wrap.appendChild(el("div", "q-title", q.label + (q.required ? "（必須）" : "")));
 
         if (q.type === "radio" || q.type === "checkbox") {
-          q.options.forEach(function (opt) {
+          (q.options || []).forEach(function (opt) {
             const exclusive = opt.charAt(0) === "!";
-            const value = exclusive ? opt.slice(1) : opt;
-            const label = makeEl("label");
+            const text = exclusive ? opt.slice(1) : opt;
+            const label = document.createElement("label");
             const input = document.createElement("input");
             input.type = q.type;
             input.name = q.id;
-            input.value = value;
-            input.dataset.exclusive = exclusive ? "1" : "";
-            input.addEventListener("change", function () { onChoiceChange(q, input); });
+            input.value = text;
+            if (exclusive) input.dataset.exclusive = "1";
             label.appendChild(input);
-            label.appendChild(document.createTextNode(value));
+            label.appendChild(document.createTextNode(text));
             wrap.appendChild(label);
           });
-          const other = document.createElement("input");
-          other.type = "text";
-          other.id = "other-" + q.id;
-          other.maxLength = 200;
-          other.placeholder = "「その他」の内容をお書きください";
-          other.className = "other hidden";
-          wrap.appendChild(other);
+          if ((q.options || []).indexOf("その他") >= 0) {
+            const otherBox = el("div", "hidden");
+            otherBox.id = "other-" + q.id;
+            otherBox.appendChild(el("div", "note", "「その他」の内容を、簡単にお書きください"));
+            const t = document.createElement("input");
+            t.type = "text";
+            t.maxLength = 200;
+            otherBox.appendChild(t);
+            wrap.appendChild(otherBox);
+          }
         } else if (q.type === "textarea") {
           const t = document.createElement("textarea");
-          t.id = "in-" + q.id;
           t.maxLength = 500;
           wrap.appendChild(t);
         } else {
           const t = document.createElement("input");
           t.type = (q.type === "tel") ? "tel" : "text";
           if (q.type === "tel") t.inputMode = "tel";
-          t.id = "in-" + q.id;
           t.maxLength = 100;
           wrap.appendChild(t);
         }
         box.appendChild(wrap);
       });
-      updateVisibility();
     }
+
+    // 選ばれている選択肢の一覧
+    function selectedList(id) {
+      return Array.from(document.querySelectorAll('input[name="' + id + '"]:checked'))
+        .map(function (i) { return i.value; });
+    }
+
+    // 「その他」の記入欄の内容
+    function otherText(id) {
+      const t = document.querySelector("#other-" + id + " input");
+      return t ? t.value.trim() : "";
+    }
+
+    // 質問の回答を、1つの文字にして返す
+    function readValue(q) {
+      if (q.type === "radio" || q.type === "checkbox") {
+        return selectedList(q.id).map(function (v) {
+          if (v === "その他") {
+            const txt = otherText(q.id);
+            return txt ? "その他：" + txt : "その他";
+          }
+          return v;
+        }).join("、");
+      }
+      const input = document.querySelector("#wrap-" + q.id + " input, #wrap-" + q.id + " textarea");
+      return input ? input.value.trim() : "";
+    }
+
+    // 表示条件に合わせて、質問を出し入れする（隠した質問の入力は消す）
+    function refreshVisibility() {
+      QUESTIONS.forEach(function (q) {
+        let on = true;
+        if (q.showIf) {
+          on = !!visible[q.showIf.id] && selectedList(q.showIf.id).indexOf(q.showIf.value) >= 0;
+        }
+        visible[q.id] = on;
+        const wrap = document.getElementById("wrap-" + q.id);
+        wrap.classList.toggle("hidden", !on);
+        if (!on) {
+          wrap.querySelectorAll("input[type=checkbox], input[type=radio]").forEach(function (c) { c.checked = false; });
+          wrap.querySelectorAll("input[type=text], input[type=tel], textarea").forEach(function (t) { t.value = ""; });
+          wrap.querySelectorAll('[id^="other-"]').forEach(function (w) { w.classList.add("hidden"); });
+        }
+      });
+    }
+
+    // 選択肢を選んだとき
+    document.getElementById("questions").addEventListener("change", function (e) {
+      const t = e.target;
+      if (t.type !== "checkbox" && t.type !== "radio") return;
+      if (t.type === "checkbox" && t.checked) {
+        document.querySelectorAll('input[name="' + t.name + '"]').forEach(function (o) {
+          if (o === t) return;
+          if (t.dataset.exclusive || o.dataset.exclusive) o.checked = false;   // 「ほとんど見ていない」などは、ほかと同時に選べない
+        });
+      }
+      const box = document.getElementById("other-" + t.name);
+      if (box) {
+        const on = selectedList(t.name).indexOf("その他") >= 0;
+        box.classList.toggle("hidden", !on);
+        if (!on) box.querySelector("input").value = "";
+      }
+      refreshVisibility();
+    });
 
     // 「確認する」ボタン
     document.getElementById("btn-confirm").addEventListener("click", function () {
       const err = document.getElementById("error");
       const missing = [];
-      const rows = [];
       QUESTIONS.forEach(function (q) {
-        if (wrapOf(q).classList.contains("hidden")) return;
-        const ans = getAnswer(q);
-        if (q.type === "radio" || q.type
+        if (!visible[q.id]) return;
+        const hasOther = (q.type === "radio" || q.type === "checkbox") && selectedList(q.id).indexOf("その他") >= 0;
+        const noOtherText = hasOther && !otherText(q.id);
+        if ((q.required && !readValue(q)) || noOtherText) missing.push(shorten(q.label));
+      });
+      if (missing.length > 0) {
+        err.textContent = "未入力：" + missing.join("、");
+        return;
+      }
+      err.textContent = "";
+      document.getElementById("c-line").textContent = displayName;
+      const list = document.getElementById("confirm-list");
+      list.textContent = "";
+      QUESTIONS.forEach(function (q) {
+        if (!visible[q.id]) return;
+        const v = readValue(q);
+        if (!v) return;
+        const p = el("p");
+        p.appendChild(el("strong", "", q.label));
+        p.appendChild(document.createElement("br"));
+        p.appendChild(el("span", "pre", v));
+        list.appendChild(p);
+      });
+      document.getElementById("submit-msg").textContent = "";
+      show("screen-confirm");
+      window.scrollTo(0, 0);
+    });
+
+    // 「戻って直す」ボタン
+    document.getElementById("btn-back").addEventListener("click", function () {
+      show("screen-form");
+    });
+
+    // 「送信する」ボタン
+    document.getElementById("btn-submit").addEventListener("click", function () {
+      const btn = document.getElementById("btn-submit");
+      const msg = document.getElementById("submit-msg");
+      const data = {
+        lineName: displayName,
+        userId: userId,
+        answers: QUESTIONS.filter(function (q) { return visible[q.id]; }).map(function (q) {
+          return { id: q.id, label: q.label, value: readValue(q) };
+        })
+      };
+      btn.disabled = true;          // 二重送信を防ぐ
+      msg.textContent = "送信中です。少しお待ちください...";
+      fetch(GAS_URL, { method: "POST", body: JSON.stringify(data) })
+        .then(function (res) { return res.json(); })
+        .then(function (result) {
+          if (!result.ok) throw new Error(result.error || "保存に失敗しました");
+          document.getElementById("done-message").textContent = SETTINGS.doneMessage;
+          show("screen-done");
+          window.scrollTo(0, 0);
+        })
+        .catch(function (err) {
+          msg.textContent = "送信できませんでした：" + err.message + "（もう一度お試しください）";
+          btn.disabled = false;
+        });
+    });
+
+    // 開始
+    document.title = SETTINGS.title;
+    if (!SETTINGS.accepting) {
+      document.getElementById("closed-title").textContent = SETTINGS.title;
+      show("screen-closed");
+    } else {
+      document.getElementById("form-title").textContent = SETTINGS.title;
+      document.getElementById("lead").textContent = SETTINGS.lead;
+      buildForm();
+      refreshVisibility();
+      liff.init({ liffId: LIFF_ID })
+        .then(function () {
+          if (!liff.isLoggedIn()) {
+            liff.login();
+            return;
+          }
+          return liff.getProfile();
+        })
+        .then(function (profile) {
+          if (!profile) return;
+          userId = profile.userId;
+          displayName = profile.displayName;
+          document.getElementById("greeting").textContent = "こんにちは、" + displayName + "さん";
+          show("screen-form");
+        })
+        .catch(function (err) {
+          document.getElementById("screen-loading").textContent = "エラー：" + err.message;
+        });
+    }
+  </script>
+</body>
+</html>
