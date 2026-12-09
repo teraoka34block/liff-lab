@@ -344,7 +344,7 @@
       const answers = {};
       const labels = {};
       QUESTIONS.forEach(function (q) {
-        labels[q.id] = q.label;
+        labels[q.id] = q.short || q.label;
         answers[q.id] = visible[q.id] ? readValue(q) : "";   // 表示していない質問は、空欄で送る（前の回答を消すため）
       });
       const data = {
